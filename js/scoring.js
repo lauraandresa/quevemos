@@ -11,7 +11,7 @@ function qvShuffle(arr) {
 function qvClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 
 const Weights = {
-  VERSION: 4,
+  VERSION: 6,
   all() { return Store.get('weights', {}); },
 
   // Los gustos se guardan POR TEMÁTICA: "giro final" en misterio no empuja en comedia.
@@ -94,24 +94,69 @@ const Weights = {
   reset() { Store.remove('weights'); }
 };
 
+// Mezcla al azar con pesos (Efraimidis-Spirakis): un peso mayor sale antes con más probabilidad.
+function qvWeightedShuffle(arr, wf) {
+  return arr.map(function (x) { return { x: x, k: Math.pow(Math.random(), 1 / Math.max(wf(x), 0.0001)) }; })
+    .sort(function (a, b) { return b.k - a.k; })
+    .map(function (o) { return o.x; });
+}
+// El peso de un grupo (EE. UU., Europa...) se reparte entre sus candidatos: así el reparto final lo manda
+// el peso del grupo y no el tamaño de su lista.
+function qvGroupWeightFn(list, gw) {
+  const cnt = {};
+  list.forEach(function (m) { const g = m._group || '_'; cnt[g] = (cnt[g] || 0) + 1; });
+  return function (m) { const g = m._group || '_'; return ((gw && gw[g]) || 1) / cnt[g]; };
+}
+
+// Memoria de lo ya mostrado (persistente). Guarda "tipo:id" y también "título+año" para que el mismo
+// título con otro id no se cuele. Caduca a los SEEN_DAYS días.
+const Seen = {
+  load() {
+    const s = Store.get('seen', {});
+    const cut = Date.now() - QV.SEEN_DAYS * 86400000;
+    let changed = false;
+    Object.keys(s).forEach(function (k) { if (s[k] < cut) { delete s[k]; changed = true; } });
+    if (changed) Store.set('seen', s);
+    return s;
+  },
+  keys() { return Object.keys(this.load()); },
+  add(movies) {
+    const s = this.load();
+    const now = Date.now();
+    movies.forEach(function (m) { s[m._key] = now; if (m._tk) s[m._tk] = now; });
+    Store.set('seen', s);
+  },
+  count() { return Object.keys(this.load()).filter(function (k) { return k.indexOf('t:') !== 0; }).length; },
+  clear() { Store.remove('seen'); }
+};
+
 const Picker = {
-  // Reparte las propuestas: mínimo EXPLORE_MIN sin boost, máximo MAX_BOOSTED con boost de gustos.
-  pick(general, boosted, excluded, n) {
-    const ok = function (m) { return !excluded.has(m._key); };
-    const B = qvShuffle(boosted.filter(ok));
-    const bIds = new Set(boosted.map(function (m) { return m._key; }));
-    const G = qvShuffle(general.filter(function (m) { return ok(m) && !bIds.has(m._key); }));
-    const out = [];
+  // Reparte las propuestas: mínimo EXPLORE_MIN sin boost de gustos, máximo MAX_BOOSTED con boost.
+  // groupWeights reparte por origen (p. ej. {us: 3, eu: 1.2}). Nunca devuelve dos veces el mismo título.
+  pick(general, boosted, excluded, n, groupWeights) {
+    const ok = function (m) { return !excluded.has(m._key) && !(m._tk && excluded.has(m._tk)); };
+    const bOk = boosted.filter(ok);
+    const bKeys = new Set(boosted.map(function (m) { return m._key; }));
+    const gOk = general.filter(function (m) { return ok(m) && !bKeys.has(m._key); });
+    const B = qvWeightedShuffle(bOk, qvGroupWeightFn(bOk, groupWeights));
+    const G = qvWeightedShuffle(gOk, qvGroupWeightFn(gOk, groupWeights));
 
-    const exploreN = Math.min(QV.EXPLORE_MIN, G.length);
-    for (let i = 0; i < exploreN; i++) out.push({ movie: G.shift(), kind: 'explore' });
+    const out = [], usedKeys = new Set(), usedTk = new Set();
+    const push = function (m, kind) {
+      if (usedKeys.has(m._key) || (m._tk && usedTk.has(m._tk))) return false;
+      usedKeys.add(m._key); if (m._tk) usedTk.add(m._tk);
+      out.push({ movie: m, kind: kind });
+      return true;
+    };
+    const draw = function (arr, kind, limit) {
+      let added = 0;
+      while (arr.length && added < limit && out.length < n) { if (push(arr.shift(), kind)) added++; }
+    };
 
-    const boostN = Math.min(QV.MAX_BOOSTED, B.length, n - out.length);
-    for (let i = 0; i < boostN; i++) out.push({ movie: B.shift(), kind: 'match' });
-
-    while (out.length < n && G.length) out.push({ movie: G.shift(), kind: 'explore' });
-    while (out.length < n && B.length) out.push({ movie: B.shift(), kind: 'match' }); // solo si no queda otra cosa
-
+    draw(G, 'explore', QV.EXPLORE_MIN);
+    draw(B, 'match', Math.min(QV.MAX_BOOSTED, n - out.length));
+    draw(G, 'explore', n);
+    draw(B, 'match', n);        // solo si no queda otra cosa
     return qvShuffle(out);
   }
 };

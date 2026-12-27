@@ -1,10 +1,10 @@
 /* Constantes de la app. Aquí NO hay ninguna clave: la API key la mete el usuario en la app. */
 const QV = {
-  VERSION: 4,               // si cambias esto, cambia también index.html y los demás sellos
+  VERSION: 6,               // si cambias esto, cambia también index.html y los demás sellos
   REGION: 'ES',
   LANGUAGE: 'es-ES',
   API_BASE: 'https://api.themoviedb.org/3',
-  IMG_BASE: 'https://image.tmdb.org/t/p/w185',
+  IMG_BASE: 'https://image.tmdb.org/t/p/w342',
   LOGO_BASE: 'https://image.tmdb.org/t/p/w92',
 
   // Filtros duros
@@ -30,12 +30,30 @@ const QV = {
   MIN_RUNTIME: 40,          // descarta cortos
   MIN_VOTES: 150,           // descarta películas casi desconocidas
   MIN_VOTES_RELAXED: 20,    // si no sale nada, se relaja una vez
+  MIN_VOTES_TV: 300,        // las series conocidas tienen muchos votos; evita las rarezas
+  MIN_VOTES_TV_RELAXED: 50,
   MAX_PAGES: 8,
+  POOL_MIN: 40,             // candidatos disponibles que intentamos tener siempre a mano
 
-  // Selección
-  RESULTS_PER_ROUND: 5,
-  EXPLORE_MIN: 2,           // mínimo de propuestas "sin boost de gustos"
-  MAX_BOOSTED: 2,           // máximo de propuestas empujadas por gustos (de 5)
+  // Valoración mínima (nota de TMDB sobre 10)
+  DEFAULT_MIN_RATING: 7,
+
+  // Origen. Se muestran primero las americanas y después las europeas (el peso reparte las propuestas).
+  ORIGINS: {
+    us:    { label: 'Estados Unidos',   countries: ['US'],                          weight: 3 },
+    eu:    { label: 'Europa',           countries: ['ES', 'GB', 'FR', 'DE', 'IT'],  weight: 1.2 },
+    world: { label: 'Resto del mundo',  countries: [],                              weight: 0.4 }
+  },
+  EU_COUNTRIES: ['ES', 'GB', 'FR', 'DE', 'IT', 'PT', 'IE', 'NL', 'BE', 'SE', 'DK', 'NO', 'FI', 'PL', 'AT', 'CH', 'IS', 'CZ', 'GR', 'HU', 'RO', 'LU'],
+  EU_LANGS: ['es', 'ca', 'eu', 'gl', 'fr', 'de', 'it', 'pt', 'nl', 'sv', 'da', 'no', 'nb', 'fi', 'pl', 'cs', 'el', 'hu', 'ro', 'is', 'ga', 'lb'],
+
+  // Memoria: lo ya mostrado no vuelve a salir durante estos días
+  SEEN_DAYS: 60,
+
+  // Selección: siempre de 8 en 8
+  RESULTS_PER_ROUND: 8,
+  EXPLORE_MIN: 3,           // mínimo de propuestas "sin boost de gustos"
+  MAX_BOOSTED: 3,           // máximo de propuestas empujadas por gustos (de 8)
 
   // Pesos de gustos
   W_MIN: -3,

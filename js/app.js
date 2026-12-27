@@ -1,7 +1,7 @@
 /* Controlador de la interfaz. */
 (function () {
   'use strict';
-  window.__QV_APP_VERSION = 4;
+  window.__QV_APP_VERSION = 6;
 
   // Si un elemento no existe (index.html desactualizado), devuelve uno suelto en vez de lanzar un error
   // que dejaría TODOS los botones muertos. El aviso de versión de index.html explica qué falta.
@@ -16,7 +16,7 @@
 
   const state = {
     screen: null, stack: [],
-    duration: 120, media: 'both', genres: new Set(), genreList: [],
+    duration: 9999, media: 'both', minRating: 7, genres: new Set(), genreList: [],
     query: null, pool: null, shown: new Set(), busy: false,
     ratingItem: null, ratingStars: 0, ratingTags: new Set()
   };
@@ -51,8 +51,9 @@
   function metaLine(o) {
     const parts = [];
     if (o.year) parts.push(o.year);
+    if (o.vote) parts.push('★ ' + Number(o.vote).toFixed(1));
     if (o.type === 'tv') {
-      if (o.seasons) parts.push(o.seasons + (o.seasons === 1 ? ' temporada' : ' temporadas'));
+      if (o.seasons) parts.push(o.seasons + ' temp.');
       if (o.runtime) parts.push('~' + o.runtime + ' min/cap.');
     } else if (o.runtime) {
       parts.push(fmtRuntime(o.runtime));
@@ -71,9 +72,13 @@
       year: ((isTv ? d.first_air_date : d.release_date) || '').slice(0, 4),
       runtime: isTv ? ep : (d.runtime || 0),
       seasons: isTv ? (d.number_of_seasons || 0) : 0,
+      vote: d.vote_average || 0,
+      tk: titleKey(isTv ? (d.original_name || d.name) : (d.original_title || d.title),
+                   ((isTv ? d.first_air_date : d.release_date) || '').slice(0, 4)),
       poster: d.poster_path || '',
       overview: d.overview || '',
       genres: (d.genres || []).map(function (g) { return g.id; }),
+      genreNames: (d.genres || []).map(function (g) { return g.name; }),
       raw: d
     };
   }
@@ -98,10 +103,39 @@
     return out;
   }
 
+  // Identidad por título+año (en minúsculas, sin acentos ni signos). Evita que el MISMO título con otro id
+  // de TMDB (duplicados, ediciones) salga dos veces.
+  function titleKey(original, year) {
+    const base = String(original || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+    return base ? 't:' + base + '|' + (year || '') : '';
+  }
+  function poolTk(m, type) {
+    const isTv = type === 'tv';
+    return titleKey(isTv ? (m.original_name || m.name) : (m.original_title || m.title),
+                    String((isTv ? m.first_air_date : m.release_date) || '').slice(0, 4));
+  }
+
+  // Red de seguridad del origen: el servidor ya filtra por país, pero si no lo hiciera (en series la
+  // documentación de TMDB es poco clara), aquí se descarta lo que no sea del grupo pedido.
+  function originOk(m, src) {
+    if (!src || src.group === 'world') return true;
+    const oc = Array.isArray(m.origin_country) ? m.origin_country : [];
+    if (oc.length) {
+      return src.group === 'us' ? oc.indexOf('US') !== -1
+                                : oc.some(function (c) { return QV.EU_COUNTRIES.indexOf(c) !== -1; });
+    }
+    const lang = m.original_language;
+    if (lang) return src.group === 'us' ? lang === 'en' : (lang === 'en' || QV.EU_LANGS.indexOf(lang) !== -1);
+    return true;
+  }
+
   // Descartes que no dependen del servidor: animación si no la pedís, y programas que no son "ver en pareja".
-  function keep(m, type, selected) {
+  function keep(m, type, selected, src) {
     const g = m.genre_ids || [];
     const minYear = state.query && state.query.minYear;
+    const minRating = state.query && state.query.minRating;
+    if (minRating && typeof m.vote_average === 'number' && m.vote_average < minRating) return false;
+    if (!originOk(m, src)) return false;
     if (minYear) {
       const y = Number(String(m.release_date || m.first_air_date || '').slice(0, 4));
       if (!y || y < minYear) return false;
@@ -114,19 +148,27 @@
     return true;
   }
 
-  function decorate(m, type, tagLabel) {
-    const out = Object.assign({}, m, { _type: type, _key: keyOf(type, m.id) });
+  function decorate(m, type, tagLabel, src) {
+    const out = Object.assign({}, m, { _type: type, _key: keyOf(type, m.id), _tk: poolTk(m, type), _group: src ? src.group : '' });
     if (tagLabel) out._tag = tagLabel;
     return out;
   }
 
   /* ---------- navegación ---------- */
+  function syncNav(name) {
+    const map = { form: 'home', results: 'home', pending: 'pending', settings: 'settings' };
+    $('#bottom-nav').hidden = (name === 'onboarding');
+    $$('#bottom-nav .nav-item').forEach(function (b) { b.classList.toggle('is-active', b.dataset.nav === map[name]); });
+  }
+
   function show(name, push) {
     if (push !== false && state.screen && state.screen !== name) state.stack.push(state.screen);
     state.screen = name;
     SCREENS.forEach(function (s) { $('#screen-' + s).hidden = (s !== name); });
     $('#btn-back').hidden = (name === 'form' || name === 'onboarding');
     window.scrollTo(0, 0);
+    syncNav(name);
+    renderPendingWidget();
     if (name === 'form') renderPendingWidget();
     if (name === 'pending') renderPending();
     if (name === 'settings') renderSettings();
@@ -178,12 +220,19 @@
 
   function renderPendingWidget() {
     const n = Store.get('pending', []).length;
+    $('#nav-badge').hidden = n === 0;
+    $('#nav-badge').textContent = n;
     const w = $('#pending-widget');
     w.hidden = n === 0;
     if (n) $('#btn-view-pending').textContent = '🎬 ' + n + (n === 1 ? ' pendiente de puntuar' : ' pendientes de puntuar');
   }
 
   /* ---------- búsqueda ---------- */
+  function getOrigins() {
+    const s = Store.get('settings', {});
+    return Object.assign({ us: true, eu: true, world: false }, s.origins || {});
+  }
+
   async function startSearch() {
     const err = $('#form-error');
     err.hidden = true;
@@ -192,94 +241,160 @@
       err.textContent = 'Antes de buscar, marcad vuestras plataformas en Ajustes (⚙ arriba a la derecha).';
       err.hidden = false; return;
     }
+    const origins = getOrigins();
+    if (!origins.us && !origins.eu && !origins.world) {
+      err.textContent = 'Marcad al menos un origen (Estados Unidos, Europa…) en Ajustes.';
+      err.hidden = false; return;
+    }
     const genreIds = Array.from(state.genres);
     if (state.media === 'tv' && genreIds.length && !genresFor('tv', genreIds).length) {
       err.textContent = 'Esas temáticas no existen en series (terror, romance, música e historia solo hay en películas). Elegid otras o cambiad el formato.';
       err.hidden = false; return;
     }
-    state.query = { maxRuntime: state.duration, genreIds: genreIds, providerIds: settings.platforms, media: state.media, minYear: settings.minYear || null };
+    state.query = {
+      maxRuntime: state.duration, genreIds: genreIds, providerIds: settings.platforms, media: state.media,
+      minYear: settings.minYear || null, minRating: state.minRating, origins: origins
+    };
     state.pool = null;
     state.shown = new Set();
     Store.set('lastDuration', state.duration);
     Store.set('lastMedia', state.media);
+    Store.set('lastMinRating', state.minRating);
     show('results');
     await loadRound();
   }
 
-  function excludedIds() {
+  // Lo que no debe salir: lo ya mostrado en esta búsqueda, lo ya elegido/puntuado y (si se pide) lo mostrado
+  // en los últimos días. Cada título cuenta por "tipo:id" y por "título+año".
+  function excludedIds(withMemory) {
     const ids = new Set(state.shown);
-    Store.get('ratings', []).forEach(function (r) { ids.add(keyOf(r.type, r.id)); });
-    Store.get('pending', []).forEach(function (p) { ids.add(keyOf(p.type, p.id)); });
+    Store.get('ratings', []).forEach(function (r) { ids.add(keyOf(r.type, r.id)); if (r.tk) ids.add(r.tk); });
+    Store.get('pending', []).forEach(function (p) { ids.add(keyOf(p.type, p.id)); if (p.tk) ids.add(p.tk); });
+    if (withMemory) Seen.keys().forEach(function (k) { ids.add(k); });
     return ids;
   }
 
   function baseOpts(src) {
     const q = state.query;
-    return { type: src.type, genreIds: src.genreIds, maxRuntime: q.maxRuntime, providerIds: q.providerIds, minVotes: src.minVotes, minYear: q.minYear };
+    return {
+      type: src.type, genreIds: src.genreIds, maxRuntime: q.maxRuntime, providerIds: q.providerIds,
+      minVotes: src.minVotes, minYear: q.minYear, minRating: q.minRating, originCountry: src.country
+    };
   }
 
   function addGeneral(P, src, results) {
     results.forEach(function (m) {
-      if (!keep(m, src.type, state.query.genreIds)) return;
-      const d = decorate(m, src.type);
-      if (!P.general.some(function (g) { return g._key === d._key; })) P.general.push(d);
+      if (!keep(m, src.type, state.query.genreIds, src)) return;
+      const d = decorate(m, src.type, null, src);
+      if (P.general.some(function (g) { return g._key === d._key || (d._tk && g._tk === d._tk); })) return;
+      P.general.push(d);
     });
   }
 
-  async function ensurePool() {
+  // Un fallo "normal" de una fuente (p. ej. un país sin datos) no debe tumbar toda la búsqueda.
+  async function safe(fn) {
+    try { return await fn(); }
+    catch (e) { if (e.message === 'BAD_KEY' || e.message === 'NETWORK' || e.message === 'NO_KEY') throw e; return null; }
+  }
+
+  async function ensurePool(withMemory) {
     const q = state.query;
     if (!state.pool) {
       const P = state.pool = { general: [], boosted: [], sources: [], topTags: [] };
       P.topTags = Weights.topTags(q.genreIds, QV.MAX_BOOSTED);
 
+      // Una fuente por (formato × país de origen). EE. UU. y Europa filtran por país en el servidor.
       const types = q.media === 'both' ? ['movie', 'tv'] : [q.media];
       types.forEach(function (type) {
         const g = genresFor(type, q.genreIds);
         if (q.genreIds.length && !g.length) return;   // esa temática no existe en series
-        P.sources.push({ type: type, genreIds: g, minVotes: QV.MIN_VOTES, queue: [] });
+        Object.keys(QV.ORIGINS).forEach(function (group) {
+          if (!q.origins[group]) return;
+          const countries = QV.ORIGINS[group].countries;
+          (countries.length ? countries : ['']).forEach(function (c) {
+            P.sources.push({ type: type, group: group, country: c, genreIds: g,
+                             minVotes: type === 'tv' ? QV.MIN_VOTES_TV : QV.MIN_VOTES, queue: [] });
+          });
+        });
       });
 
-      for (const src of P.sources) {
-        let first = await TMDB.discover(Object.assign(baseOpts(src), { page: 1 }));
-        if (!(first.results || []).length) {
-          src.minVotes = QV.MIN_VOTES_RELAXED;
-          first = await TMDB.discover(Object.assign(baseOpts(src), { page: 1 }));
+      await Promise.all(P.sources.map(async function (src) {
+        let first = await safe(function () { return TMDB.discover(Object.assign(baseOpts(src), { page: 1 })); });
+        if (first && !(first.results || []).length) {
+          src.minVotes = src.type === 'tv' ? QV.MIN_VOTES_TV_RELAXED : QV.MIN_VOTES_RELAXED;
+          first = await safe(function () { return TMDB.discover(Object.assign(baseOpts(src), { page: 1 })); });
         }
+        first = first || { results: [], total_pages: 1 };
         addGeneral(P, src, first.results || []);
         const total = Math.min(first.total_pages || 1, QV.MAX_PAGES);
         const pages = [];
         for (let p = 2; p <= total; p++) pages.push(p);
         src.queue = qvShuffle(pages);
-      }
+      }));
 
       for (const t of P.topTags) {
         const ids = await TMDB.keywordIds(t.tag);
         if (!ids.length) continue;
-        for (const src of P.sources) {
-          const r = await TMDB.discover(Object.assign(baseOpts(src), { page: 1, keywordIds: ids }));
-          (r.results || []).forEach(function (m) {
-            if (!keep(m, src.type, q.genreIds)) return;
-            const d = decorate(m, src.type, t.tag.label);
-            if (!P.boosted.some(function (b) { return b._key === d._key; })) P.boosted.push(d);
+        await Promise.all(P.sources.map(async function (src) {
+          const r = await safe(function () { return TMDB.discover(Object.assign(baseOpts(src), { page: 1, keywordIds: ids })); });
+          ((r && r.results) || []).forEach(function (m) {
+            if (!keep(m, src.type, q.genreIds, src)) return;
+            const d = decorate(m, src.type, t.tag.label, src);
+            if (!P.boosted.some(function (b) { return b._key === d._key || (d._tk && b._tk === d._tk); })) P.boosted.push(d);
           });
-        }
+        }));
       }
     }
 
     // Mantener un colchón de candidatos (carga más páginas de cada fuente si hace falta)
     const P = state.pool;
     const available = function () {
-      const ex = excludedIds();
-      return P.general.filter(function (m) { return !ex.has(m._key); }).length;
+      const ex = excludedIds(withMemory);
+      return P.general.filter(function (m) { return !ex.has(m._key) && !(m._tk && ex.has(m._tk)); }).length;
     };
     let guard = 0;
-    while (available() < 25 && P.sources.some(function (s) { return s.queue.length; }) && guard++ < 20) {
-      for (const src of P.sources) {
-        if (!src.queue.length) continue;
-        const r = await TMDB.discover(Object.assign(baseOpts(src), { page: src.queue.shift() }));
-        addGeneral(P, src, r.results || []);
-      }
+    while (available() < QV.POOL_MIN && P.sources.some(function (s) { return s.queue.length; }) && guard++ < 25) {
+      await Promise.all(P.sources.filter(function (s) { return s.queue.length; }).map(async function (src) {
+        const r = await safe(function () { return TMDB.discover(Object.assign(baseOpts(src), { page: src.queue.shift() })); });
+        if (r) addGeneral(P, src, r.results || []);
+      }));
     }
+  }
+
+  // Lo que TMDB filtra mal (duración) o lo que solo se sabe con el detalle, se comprueba aquí.
+  function verify(n) {
+    const q = state.query;
+    if (!n.title) return false;
+    if (q.maxRuntime < 9999 && n.runtime && n.runtime > q.maxRuntime) return false;   // duración real
+    if (q.minRating && n.vote < q.minRating) return false;
+    return true;
+  }
+
+  // Reúne RESULTS_PER_ROUND propuestas válidas. Si alguna no pasa la comprobación, coge otras.
+  // Primero respeta la memoria de los últimos días; solo si no queda nada nuevo, la relaja.
+  async function collectRound() {
+    const target = QV.RESULTS_PER_ROUND;
+    const gw = {};
+    Object.keys(QV.ORIGINS).forEach(function (g) { gw[g] = QV.ORIGINS[g].weight; });
+    const out = [];
+    for (const withMemory of [true, false]) {
+      for (let attempt = 0; attempt < 4 && out.length < target; attempt++) {
+        await ensurePool(withMemory);
+        const picks = Picker.pick(state.pool.general, state.pool.boosted, excludedIds(withMemory), target - out.length, gw);
+        if (!picks.length) break;
+        picks.forEach(function (p) { state.shown.add(p.movie._key); if (p.movie._tk) state.shown.add(p.movie._tk); });
+        const det = await Promise.all(picks.map(function (p) {
+          return TMDB.details(p.movie._type, p.movie.id)
+            .then(function (d) { return Object.assign({}, p, { n: normalize(p.movie._type, d) }); })
+            .catch(function () { return null; });
+        }));
+        det.filter(function (x) { return x && verify(x.n); }).forEach(function (x) {
+          if (!out.some(function (o) { return o.n.tk && o.n.tk === x.n.tk; })) out.push(x);
+        });
+      }
+      if (out.length >= target) break;
+    }
+    return out;
   }
 
   async function loadRound() {
@@ -290,20 +405,14 @@
     list.innerHTML = '<p class="muted">Buscando propuestas…</p>';
     actions.hidden = true;
     try {
-      await ensurePool();
-      const picks = Picker.pick(state.pool.general, state.pool.boosted, excludedIds(), QV.RESULTS_PER_ROUND);
-      if (!picks.length) {
-        list.innerHTML = '<p class="muted">No quedan más propuestas con ese filtro. Probad con otra duración, otro formato, más temáticas o más plataformas.</p>';
+      const items = await collectRound();
+      if (!items.length) {
+        list.innerHTML = '<p class="muted">No quedan más propuestas con ese filtro. Probad con una valoración mínima más baja, otro formato, más temáticas o más plataformas.</p>';
         $('#btn-reroll').hidden = true; actions.hidden = false;
         return;
       }
-      picks.forEach(function (p) { state.shown.add(p.movie._key); });
-      const detailed = (await Promise.all(picks.map(function (p) {
-        return TMDB.details(p.movie._type, p.movie.id)
-          .then(function (d) { return Object.assign({}, p, { n: normalize(p.movie._type, d) }); })
-          .catch(function () { return null; });
-      }))).filter(Boolean);
-      renderResults(detailed);
+      Seen.add(items.map(function (x) { return x.movie; }));
+      renderResults(items);
       $('#btn-reroll').hidden = false; actions.hidden = false;
     } catch (e) {
       list.innerHTML = '';
@@ -327,15 +436,20 @@
     const poster = o.poster
       ? '<img class="ticket-poster" src="' + QV.IMG_BASE + esc(o.poster) + '" alt="" loading="lazy">'
       : '<div class="ticket-poster ticket-poster-ph">🎬</div>';
+    const meta = esc(o.meta).replace(/★ ([\d.]+)/, '<span class="rate">★ $1</span>');
+    const genres = (o.genres && o.genres.length)
+      ? '<div class="pill-row">' + o.genres.slice(0, 3).map(function (g) { return '<span class="gpill">' + esc(g) + '</span>'; }).join('') + '</div>'
+      : '';
     return poster +
       '<div class="ticket-body">' +
         '<div class="ticket-title">' + esc(o.title) + '</div>' +
-        '<div class="ticket-meta">' + esc(o.meta) + '</div>' +
-        (o.badges ? '<div class="badge-row">' + o.badges + '</div>' : '') +
+        '<div class="ticket-meta">' + meta + '</div>' +
+        genres +
         (o.synopsis ? '<p class="ticket-synopsis">' + esc(o.synopsis) + '</p>' : '') +
         (o.synopsis && o.synopsis.length > 110 ? '<button class="ticket-more" data-act="more">Leer sinopsis completa ▾</button>' : '') +
+        (o.badges ? '<div class="badge-row">' + o.badges + '</div>' : '') +
         '<div class="ticket-actions">' + o.actions + '</div>' +
-      '</div><span class="ticket-notch-bottom"></span>';
+      '</div>';
   }
 
   function renderResults(items) {
@@ -356,7 +470,7 @@
       const el = document.createElement('article');
       el.className = 'ticket';
       el.innerHTML = ticketHTML({
-        poster: n.poster, title: n.title, meta: metaLine(n),
+        poster: n.poster, title: n.title, meta: metaLine(n), genres: n.genreNames,
         badges: typeBadge + provs + reason, synopsis: n.overview,
         actions: '<button class="ticket-cta">Esta, la vemos</button>'
       });
@@ -376,7 +490,7 @@
     if (!pending.some(function (p) { return keyOf(p.type, p.id) === keyOf(n.type, n.id); })) {
       pending.push({
         type: n.type, id: n.id, title: n.title, year: n.year,
-        runtime: n.runtime, seasons: n.seasons, poster: n.poster,
+        runtime: n.runtime, seasons: n.seasons, poster: n.poster, vote: n.vote, tk: n.tk,
         context: state.query ? state.query.genreIds : [],
         movieGenres: asMovieGenres(n.type, n.genres)
       });
@@ -440,7 +554,7 @@
     const item = state.ratingItem;
     const tags = skipTags ? [] : Array.from(state.ratingTags);
     const ratings = Store.get('ratings', []);
-    ratings.push({ type: item.type || 'movie', id: item.id, title: item.title, stars: state.ratingStars, tags: tags, at: Date.now() });
+    ratings.push({ type: item.type || 'movie', id: item.id, tk: item.tk || '', title: item.title, stars: state.ratingStars, tags: tags, at: Date.now() });
     Store.set('ratings', ratings);
     Weights.update(Weights.contextsForRating(item.context, item.movieGenres), tags, state.ratingStars);
     Store.set('pending', Store.get('pending', []).filter(function (x) { return keyOf(x.type, x.id) !== keyOf(item.type, item.id); }));
@@ -489,7 +603,27 @@
     t.innerHTML = QV.TAGS.map(function (x) { return '<option value="' + x.id + '">' + esc(x.label) + '</option>'; }).join('');
   }
 
+  function renderRating() {
+    $$('#rating-chips .chip').forEach(function (c) {
+      c.classList.toggle('is-active', Number(c.dataset.rating) === state.minRating);
+    });
+  }
+
+  function renderOrigins() {
+    const o = getOrigins();
+    $$('#origin-list input').forEach(function (i) { i.checked = !!o[i.dataset.origin]; });
+  }
+
+  function renderSeen() {
+    const n = Seen.count();
+    $('#seen-info').textContent = n
+      ? 'Se recuerdan ' + n + ' títulos de los últimos ' + QV.SEEN_DAYS + ' días: no volverán a salir salvo que no quede otra cosa.'
+      : 'Todavía no se ha recomendado nada (o ya se ha olvidado todo).';
+  }
+
   async function renderSettings() {
+    renderOrigins();
+    renderSeen();
     const inp = $('#input-api-key-settings');
     $('#input-min-year').value = Store.get('settings', { platforms: [] }).minYear || '';
     inp.value = '';
@@ -511,7 +645,9 @@
           (p.logo ? '<img src="' + QV.LOGO_BASE + esc(p.logo) + '" alt="">' : '') +
           '<span>' + esc(p.name) + '</span></span>' +
           '<input type="checkbox"' + (sel.has(p.id) ? ' checked' : '') + '>';
+        row.classList.toggle('is-on', sel.has(p.id));
         row.querySelector('input').addEventListener('change', function (e) {
+          row.classList.toggle('is-on', e.target.checked);
           const s = Store.get('settings', { platforms: [] });
           const set = new Set(s.platforms);
           if (e.target.checked) set.add(p.id); else set.delete(p.id);
@@ -545,9 +681,12 @@
 
   /* ---------- arranque ---------- */
   async function initForm() {
-    state.duration = Store.get('lastDuration', 120);
+    state.duration = Store.get('lastDuration', 9999);
     state.media = Store.get('lastMedia', 'both');
+    state.minRating = Store.get('lastMinRating', QV.DEFAULT_MIN_RATING);
+    $('#btn-reroll').textContent = '🔄 No nos convence, otras ' + QV.RESULTS_PER_ROUND;
     renderDurations();
+    renderRating();
     renderMedia();
     show('form', false);
     await loadGenres();
@@ -557,6 +696,8 @@
     $('#btn-back').addEventListener('click', goBack);
     $('#btn-settings').addEventListener('click', function () { if (state.screen !== 'settings' && state.screen !== 'onboarding') show('settings'); });
     $('#btn-settings-done').addEventListener('click', goBack);
+    $('#nav-home').addEventListener('click', function () { if (state.screen !== 'form') goHome(); });
+    $('#nav-pending').addEventListener('click', function () { if (state.screen !== 'pending' && state.screen !== 'onboarding') show('pending'); });
 
     $$('#duration-chips .chip').forEach(function (c) {
       c.addEventListener('click', function () { state.duration = Number(c.dataset.duration); renderDurations(); });
@@ -564,6 +705,18 @@
     $$('#media-chips .chip').forEach(function (c) {
       c.addEventListener('click', function () { state.media = c.dataset.media; renderMedia(); });
     });
+    $$('#rating-chips .chip').forEach(function (c) {
+      c.addEventListener('click', function () { state.minRating = Number(c.dataset.rating); renderRating(); });
+    });
+    $$('#origin-list input').forEach(function (i) {
+      i.addEventListener('change', function () {
+        const s = Store.get('settings', { platforms: [] });
+        s.origins = Object.assign({ us: true, eu: true, world: false }, s.origins || {});
+        s.origins[i.dataset.origin] = i.checked;
+        Store.set('settings', s);
+      });
+    });
+    $('#btn-clear-seen').addEventListener('click', function () { Seen.clear(); renderSeen(); toast('Memoria borrada'); });
     $('#btn-search').addEventListener('click', startSearch);
     $('#btn-reroll').addEventListener('click', loadRound);
     $('#btn-new-search').addEventListener('click', goHome);

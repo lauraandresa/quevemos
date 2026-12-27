@@ -1,6 +1,6 @@
 /* Cliente mínimo de la API v3 de TMDB. */
 const TMDB = {
-  VERSION: 4,
+  VERSION: 6,
   async request(path, params) {
     const key = Store.get('apiKey', '');
     if (!key) throw new Error('NO_KEY');
@@ -76,7 +76,8 @@ const TMDB = {
   },
 
   // Películas o series (o.type) en streaming por suscripción en vuestras plataformas.
-  // En series, la duración filtra por la de cada capítulo.
+  // En series NO se filtra la duración en el servidor (a muchas series populares les falta ese dato y
+  // desaparecían las conocidas); se comprueba después con el detalle de cada una.
   discover(o) {
     const isTv = o.type === 'tv';
     return this.request('/discover/' + (isTv ? 'tv' : 'movie'), {
@@ -87,8 +88,10 @@ const TMDB = {
       with_watch_monetization_types: 'flatrate',
       with_genres: (o.genreIds || []).join('|'),            // "|" = cualquiera de ellas
       without_genres: (o.genreIds || []).indexOf(QV.ANIMATION_GENRE) === -1 ? QV.ANIMATION_GENRE : '',  // animación solo si la pedís
-      'with_runtime.gte': isTv ? QV.MIN_RUNTIME_TV : QV.MIN_RUNTIME,
-      'with_runtime.lte': o.maxRuntime < 9999 ? o.maxRuntime : '',
+      'with_runtime.gte': isTv ? '' : QV.MIN_RUNTIME,
+      'with_runtime.lte': (!isTv && o.maxRuntime < 9999) ? o.maxRuntime : '',   // TMDB lo aplica mal; se verifica después
+      with_origin_country: o.originCountry || '',
+      'vote_average.gte': o.minRating > 0 ? o.minRating : '',
       'primary_release_date.gte': (!isTv && o.minYear) ? o.minYear + '-01-01' : '',
       'first_air_date.gte': (isTv && o.minYear) ? o.minYear + '-01-01' : '',   // en series: año del primer episodio
       'vote_count.gte': o.minVotes,
