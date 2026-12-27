@@ -2,8 +2,8 @@
    que subas a GitHub llegan solas); si no hay, usa la copia guardada.
    'no-cache' fuerza a revalidar con GitHub en vez de usar la copia que guarda el navegador
    (GitHub Pages permite cachear 10 minutos, y eso mezclaba archivos viejos con nuevos). */
-const CACHE = 'que-vemos-v4';
-const SHELL = ['./', 'index.html', 'css/styles.css?v=4', 'js/config.js?v=4', 'js/storage.js?v=4', 'js/tmdb.js?v=4', 'js/scoring.js?v=4', 'js/app.js?v=4', 'manifest.json'];
+const CACHE = 'que-vemos-v6';
+const SHELL = ['./', 'index.html', 'css/styles.css?v=6', 'js/config.js?v=6', 'js/storage.js?v=6', 'js/tmdb.js?v=6', 'js/scoring.js?v=6', 'js/app.js?v=6', 'manifest.json'];
 
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(SHELL); }).then(function () { return self.skipWaiting(); }));

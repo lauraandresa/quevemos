@@ -28,14 +28,20 @@ Recomendador de películas para decidir en un minuto qué ver esta noche. Funcio
 
 Ábrela **desde el icono instalado** y haz el primer arranque ahí: pega la clave de TMDB y marca vuestras plataformas. En iPhone, la app instalada guarda sus datos aparte de Safari, así que si la clave la pegaste en Safari tendrás que pegarla otra vez dentro de la app instalada.
 
+## Diseño
+
+Estilo claro (lavanda con manchas de color), tarjetas redondeadas, chips lilas, botón morado y tarjetas oscuras de película con la nota en amarillo. Navegación inferior con tres pestañas: **Inicio**, **Pendientes** (con contador) y **Ajustes**. La tipografía (Poppins) se descarga de Google Fonts: sin internet se ve con la del sistema.
+
 ## Cómo funciona
 
+- **Valoración mínima:** nota de TMDB sobre 10. Por defecto 7+; también 6+, 8+ o cualquiera.
+- **Origen:** salen más las americanas y después las europeas (España, Reino Unido, Francia, Alemania, Italia). "Resto del mundo" (Asia, Latinoamérica…) viene desmarcado; se cambia en Ajustes → Origen.
 - **Formulario:** duración máxima, formato (película, serie o lo que sea) y temáticas (puedes elegir varias; sin elegir = cualquiera). Las plataformas están en Ajustes.
 - **Año mínimo de estreno:** en Ajustes podéis poner, por ejemplo, 2000 para que no salga nada anterior (vacío = sin límite). Se aplica a películas y series, y se puede cambiar cuando queráis.
 - **Series:** en series la duración es la de **cada capítulo** ("< 1 h" = capítulos de menos de una hora). Los gustos aprendidos valen para películas y series. Se descartan automáticamente noticias, reality, culebrones, tertulias y series infantiles (salvo que elijáis Familia).
-- **5 propuestas** que cumplen los filtros duros: en streaming por suscripción en *vuestras* plataformas (España), dentro de la duración y la temática. Las de **animación solo salen si elegís la temática Animación**.
+- **8 propuestas** que cumplen los filtros duros: en streaming por suscripción en *vuestras* plataformas (España), dentro de la duración y la temática. Las de **animación solo salen si elegís la temática Animación**.
 - **Sinopsis:** toca la tarjeta (o "Leer sinopsis completa") para desplegarla entera.
-- **"Otras 5"** nunca repite lo ya mostrado en la sesión, ni lo ya elegido o puntuado.
+- **"Otras 8"** nunca repite lo ya mostrado en la búsqueda, ni lo ya elegido o puntuado. Además la app **recuerda 60 días lo que ya os ha enseñado** (aunque lo descartaseis) y no lo vuelve a sacar, salvo que no quede otra cosa con ese filtro. Se puede borrar en Ajustes → "Lo ya recomendado". El mismo título con dos ids distintos de TMDB tampoco sale dos veces.
 - **Elegir → puntuar:** "Esta, la vemos" la guarda en *Pendientes*. Cuando la terminéis, la puntuáis de 1 a 5★ y, si queréis, con hasta 2 motivos.
 - **Aprendizaje (no es machine learning, son pesos con tope):**
   - 4-5★ suma +1 a los motivos elegidos, 1-2★ resta 1, 3★ no mueve nada.
@@ -47,6 +53,9 @@ Recomendador de películas para decidir en un minuto qué ver esta noche. Funcio
 
 ## Limitaciones conocidas
 
+- La duración que filtra TMDB no es fiable (mira los tiempos de todas las traducciones): por eso la app comprueba la duración real de cada título antes de mostrarlo. En series la duración nunca se pide al servidor, porque a muchas series conocidas les falta ese dato.
+- El filtro por país de origen está confirmado para películas; para series la documentación de TMDB es menos clara, así que la app además descarta por su cuenta lo que no sea del origen pedido.
+- El origen "Europa" mira España, Reino Unido, Francia, Alemania e Italia; el español de Latinoamérica cuenta como "Resto del mundo".
 - Los datos de plataformas vienen de JustWatch a través de TMDB: pueden ir con retraso y alguna película puede haber salido ya del catálogo.
 - Películas de menos de 1 h hay muy pocas; con "< 1 h" y formato película saldrán pocas propuestas. Para eso están las series.
 - En series **no existen** las temáticas Terror, Romance, Música ni Historia (TMDB no las tiene para series): salen apagadas al elegir "Serie". Con "Lo que sea" esas temáticas solo traen películas.
